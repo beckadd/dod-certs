@@ -1,0 +1,40 @@
+name: "${PKG_NAME}"
+arch: "all"
+platform: "linux"
+version: "${VERSION}"
+section: "misc"
+priority: "optional"
+maintainer: "DoD Cert Packager <noreply@github.com>"
+description: "${DESCRIPTION}"
+homepage: "https://www.cyber.mil/pki-pke/"
+license: "Public Domain"
+
+scripts:
+  postinstall: "scripts/hooks/postinstall.sh"
+  postremove: "scripts/hooks/postremove.sh"
+
+overrides:
+  deb:
+    contents:
+      - src: "build/certs/*.crt"
+        dst: "/usr/local/share/ca-certificates/"
+        file_info:
+          mode: 0644
+  apk:
+    contents:
+      - src: "build/certs/*.crt"
+        dst: "/usr/local/share/ca-certificates/"
+        file_info:
+          mode: 0644
+  rpm:
+    contents:
+      - src: "build/certs/*.crt"
+        dst: "/etc/pki/ca-trust/source/anchors/"
+        file_info:
+          mode: 0644
+  archlinux:
+    contents:
+      - src: "build/certs/*.crt"
+        dst: "/etc/ca-certificates/trust-source/anchors/"
+        file_info:
+          mode: 0644

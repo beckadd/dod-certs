@@ -1,0 +1,84 @@
+name: Build DoD CA Cert Packages
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild packages even if version tag already exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    env:
+      NFPM_VERSION: "2.41.1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install nFPM
+        run: |
+          curl -fsSL -o /tmp/nfpm.deb \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb"
+          sudo dpkg -i /tmp/nfpm.deb
+          nfpm --version
+
+      - name: Fetch certs and build Linux packages
+        run: uv run scripts/build_certs.py
+
+      - name: Sign checksums (if GPG key configured)
+        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          for sums in dist/*/SHA256SUMS; do
+            [ -f "$sums" ] || continue
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+              --armor --detach-sign "$sums"
+          done
+
+      - name: Publish GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, pathlib
+
+          force = os.environ.get("FORCE") == "true"
+          manifest = json.loads(pathlib.Path("dist/manifest.json").read_text())
+          for item in manifest:
+              tag = item["tag"]
+              pkg_dir = pathlib.Path(item["dir"])
+              files = sorted(str(p) for p in pkg_dir.iterdir() if p.is_file())
+              exists = subprocess.run(["gh", "release", "view", tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+              if exists and not force:
+                  print(f"[skip] release {tag} already exists")
+                  continue
+              if exists:
+                  subprocess.run(["gh", "release", "upload", tag, "--clobber", *files], check=True)
+              else:
+                  notes = (
+                      f"{item['title']}\n\n"
+                      f"- Package: `{item['package']}`\n"
+                      f"- Version: `{item['version']}`\n"
+                      f"- Certificates: {item['cert_count']}\n"
+                      f"- Source: {item['source_url']} ({item['source']})\n\n"
+                      f"{item['description']}"
+                  )
+                  subprocess.run(
+                      ["gh", "release", "create", tag, *files, "--title", f"{item['package']} {item['version']}", "--notes", notes],
+                      check=True,
+                  )
+          PY
