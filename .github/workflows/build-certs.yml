@@ -59,10 +59,6 @@ jobs:
           fi
 
       - name: Build Linux packages with nFPM
-        env:
-          NFPM_DEFAULT_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-          NFPM_DEB_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-          NFPM_RPM_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os, pathlib, shutil, subprocess
@@ -156,18 +152,30 @@ jobs:
                   print(f"  [ok] {pkg.name}: {len(crt_lines)} .crt files under {prefix}")
           PY
 
-      - name: Sign checksums (if GPG key configured)
+      - name: Sign RPM packages and checksums (if GPG key configured)
         if: ${{ github.event_name != 'pull_request' }}
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           [ -n "$GPG_PRIVATE_KEY" ] || exit 0
-          for sums in dist/*/SHA256SUMS; do
-            [ -f "$sums" ] || continue
-            gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
-              --armor --detach-sign "$sums"
+          umask 077
+          printf '%s' "$GPG_PASSPHRASE" > /tmp/gpg_passphrase
+          FPR="$(gpg --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')"
+          rpmsign \
+            --define "_gpg_name $FPR" \
+            --define "__gpg_sign_cmd %{__gpg} gpg --batch --no-verbose --no-armor --pinentry-mode loopback --passphrase-file /tmp/gpg_passphrase --no-secmem-warning -u %{_gpg_name} -sbo %{__signature_filename} %{__plaintext_filename}" \
+            --addsign dist/*/*.rpm
+          for pkg_dir in dist/*/; do
+            [ -d "$pkg_dir" ] || continue
+            (
+              cd "$pkg_dir"
+              sha256sum *.deb *.rpm *.apk *.pkg.tar.zst *.ipk > SHA256SUMS
+              gpg --batch --yes --pinentry-mode loopback --passphrase-file /tmp/gpg_passphrase \
+                --armor --detach-sign SHA256SUMS
+            )
           done
+          rm -f /tmp/gpg_passphrase
 
       - name: Upload built packages as workflow artifact
         uses: actions/upload-artifact@v4

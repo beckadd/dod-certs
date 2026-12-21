@@ -13,18 +13,6 @@ scripts:
   postinstall: "scripts/hooks/postinstall.sh"
   postremove: "scripts/hooks/postremove.sh"
 
-deb:
-  signature:
-    key_file: "${GPG_KEY_FILE}"
-
-rpm:
-  signature:
-    key_file: "${GPG_KEY_FILE}"
-
-apk:
-  signature:
-    key_file: "${APK_KEY_FILE}"
-
 overrides:
   deb:
     depends:
@@ -56,6 +44,7 @@ overrides:
         dst: "/etc/pki/trust/anchors/"
         file_info:
           mode: 0644
+
   archlinux:
     depends:
       - ca-certificates-utils
