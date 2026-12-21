@@ -2,9 +2,7 @@
 
 This small set of packages distributes DoD cert families using your system's package manager.
 
-This project's (and associated Bot) watch the public [cyber.mil](https://cyber.mil) PKI RSS feeds (see the configuration file in source) to package the certs as soon as they are published on the RSS feed.
-
-The project uses nFPM to package the certs to various systems. A complete compatibility list is provided below.
+It pulls cert archives from the upstream `https://crl.gds.disa.mil/pke/` site. This site is super simple, so cool tricks like ETags or RSS-based update schemas aren't really available here. Instead, I just have a cronjob that updates certs as changes are detected in the downloaded certs. This runs every 6 hours in Github Actions.
 
 ## Security
 

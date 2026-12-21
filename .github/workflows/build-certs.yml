@@ -1,6 +1,9 @@
 name: Build DoD CA Cert Packages
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -12,6 +15,12 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build-linux:
@@ -25,30 +34,139 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Install nFPM
+      - name: Install nFPM and package verification tools
         run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm zstd
           curl -fsSL -o /tmp/nfpm.deb \
             "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb"
           sudo dpkg -i /tmp/nfpm.deb
           nfpm --version
 
-      - name: Fetch certs and build Linux packages
-        run: uv run scripts/build_certs.py
+      - name: Fetch, validate, and extract DoD certs
+        run: uv run certs.py
 
-      - name: Sign checksums (if GPG key configured)
-        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+      - name: Prepare signing key (if configured)
+        if: ${{ github.event_name != 'pull_request' && secrets.GPG_PRIVATE_KEY != '' }}
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          umask 077
+          printf '%s' "$GPG_PRIVATE_KEY" > /tmp/gpg_private.asc
+          gpg --batch --import /tmp/gpg_private.asc
+          echo "GPG_KEY_FILE=/tmp/gpg_private.asc" >> "$GITHUB_ENV"
+
+      - name: Build Linux packages with nFPM
+        env:
+          NFPM_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess
+
+          formats = ("deb", "rpm", "apk", "archlinux", "ipk")
+          manifest = json.loads(pathlib.Path("build/certs/manifest.json").read_text())
+          out_root = pathlib.Path("dist")
+          out_root.mkdir(parents=True, exist_ok=True)
+
+          for entry in manifest:
+              tag = f"{entry['family']}-v{entry['version']}"
+              pkg_dir = out_root / tag
+              if pkg_dir.exists():
+                  shutil.rmtree(pkg_dir)
+              pkg_dir.mkdir(parents=True)
+
+              env = {
+                  **os.environ,
+                  "PKG_NAME": entry["package"],
+                  "VERSION": entry["version"],
+                  "DESCRIPTION": entry["description"],
+                  "CERTS_DIR": entry["certs_dir"],
+              }
+              for fmt in formats:
+                  subprocess.run(
+                      ["nfpm", "package", "--config", "nfpm.yaml", "--packager", fmt, "--target", str(pkg_dir)],
+                      env=env,
+                      check=True,
+                  )
+
+              sums = [
+                  f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
+                  for p in sorted(pkg_dir.iterdir())
+                  if p.is_file()
+              ]
+              (pkg_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
+              entry["tag"] = tag
+              entry["dir"] = str(pkg_dir)
+
+          (out_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Verify generated Linux packages
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+
+          manifest = json.loads(pathlib.Path("dist/manifest.json").read_text())
+          expected_paths = {
+              ".deb": ("/usr/local/share/ca-certificates/", 1),
+              ".apk": ("usr/local/share/ca-certificates/", 1),
+              ".rpm": ("/etc/pki/", 2),  # installed into both RHEL and SLES anchor dirs
+              ".pkg.tar.zst": ("etc/ca-certificates/trust-source/anchors/", 1),
+              ".ipk": ("etc/ssl/certs/", 1),
+          }
+
+          for entry in manifest:
+              pkg_dir = pathlib.Path(entry["dir"])
+              cert_count = entry["cert_count"]
+              print(f"=== Verifying {entry['tag']} ({cert_count} certs) ===")
+
+              for suffix, (prefix, multiplier) in expected_paths.items():
+                  matches = [p for p in pkg_dir.iterdir() if p.name.endswith(suffix)]
+                  assert len(matches) == 1, f"Expected 1 {suffix} in {pkg_dir}, found {matches}"
+                  pkg = matches[0]
+
+                  if suffix == ".deb":
+                      out = subprocess.check_output(["dpkg-deb", "-c", str(pkg)], text=True)
+                  elif suffix == ".rpm":
+                      out = subprocess.check_output(["rpm", "-qlp", str(pkg)], text=True)
+                  elif suffix == ".pkg.tar.zst":
+                      out = subprocess.check_output(["tar", "--zstd", "-tf", str(pkg)], text=True)
+                  elif suffix == ".ipk":
+                      # ipk is an ar or tar.gz archive containing data.tar.gz
+                      outer = subprocess.check_output(["tar", "-tzf", str(pkg)], text=True)
+                      data_member = next(m for m in outer.splitlines() if m.lstrip("./").startswith("data.tar"))
+                      data_bytes = subprocess.check_output(["tar", "-xOzf", str(pkg), data_member])
+                      out = subprocess.check_output(["tar", "-tzf", "-"], input=data_bytes).decode()
+                  else:  # .apk
+                      out = subprocess.check_output(["tar", "-tzf", str(pkg)], text=True)
+
+                  crt_lines = [line for line in out.splitlines() if prefix in line and line.rstrip().endswith(".crt")]
+                  expected = cert_count * multiplier
+                  assert len(crt_lines) == expected, (
+                      f"{pkg.name}: expected {expected} .crt entries under {prefix}, got {len(crt_lines)}"
+                  )
+                  print(f"  [ok] {pkg.name}: {len(crt_lines)} .crt files under {prefix}")
+          PY
+
+      - name: Sign checksums (if GPG key configured)
+        if: ${{ github.event_name != 'pull_request' && secrets.GPG_PRIVATE_KEY != '' }}
+        env:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
-          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
           for sums in dist/*/SHA256SUMS; do
             [ -f "$sums" ] || continue
             gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
               --armor --detach-sign "$sums"
           done
 
+      - name: Upload built packages as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-cert-packages
+          path: dist/
+
       - name: Publish GitHub Releases
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
@@ -70,11 +188,10 @@ jobs:
                   subprocess.run(["gh", "release", "upload", tag, "--clobber", *files], check=True)
               else:
                   notes = (
-                      f"{item['title']}\n\n"
                       f"- Package: `{item['package']}`\n"
                       f"- Version: `{item['version']}`\n"
                       f"- Certificates: {item['cert_count']}\n"
-                      f"- Source: {item['source_url']} ({item['source']})\n\n"
+                      f"- Source: {item['source_url']}\n\n"
                       f"{item['description']}"
                   )
                   subprocess.run(
@@ -82,3 +199,97 @@ jobs:
                       check=True,
                   )
           PY
+
+  deploy-pages:
+    needs: build-linux
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install repository indexing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils createrepo-c zstd gnupg
+
+      - name: Download newly built packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-cert-packages
+          path: repo_pool/current
+
+      - name: Retain last 3 releases per family from GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+
+          keep_per_family = 3
+          history_dir = pathlib.Path("repo_pool/history")
+          history_dir.mkdir(parents=True, exist_ok=True)
+          existing_names = {p.name for p in pathlib.Path("repo_pool/current").rglob("*") if p.is_file()}
+
+          raw = subprocess.check_output(
+              ["gh", "release", "list", "--limit", "50", "--json", "tagName"],
+              text=True,
+          )
+          releases = json.loads(raw)
+          counts: dict[str, int] = {}
+          for rel in releases:
+              tag = rel["tagName"]
+              family = tag.split("-v", 1)[0]
+              if counts.get(family, 0) >= keep_per_family:
+                  continue
+              counts[family] = counts.get(family, 0) + 1
+              target = history_dir / tag
+              target.mkdir(parents=True, exist_ok=True)
+              subprocess.run(
+                  [
+                      "gh", "release", "download", tag,
+                      "--dir", str(target),
+                      "--pattern", "*.deb",
+                      "--pattern", "*.rpm",
+                      "--pattern", "*.apk",
+                      "--pattern", "*.pkg.tar.zst",
+                      "--pattern", "*.ipk",
+                  ],
+                  check=False,
+              )
+              # Drop duplicates that are already in repo_pool/current
+              for p in list(target.iterdir()):
+                  if p.name in existing_names:
+                      p.unlink()
+          PY
+
+      - name: Import GPG key for repo signing (if configured)
+        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+
+      - name: Build static signed package repository
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          python3 scripts/build_repo.py \
+            --packages-dir repo_pool \
+            --site-dir site \
+            --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

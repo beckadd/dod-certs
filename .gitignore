@@ -1,4 +1,7 @@
 build/
+.venv/
 dist/
 __pycache__/
 *.pyc
+
+.gpg*

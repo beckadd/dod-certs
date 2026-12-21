@@ -15,26 +15,54 @@ scripts:
 
 overrides:
   deb:
+    signature:
+      key_file: "${GPG_KEY_FILE}"
+    depends:
+      - ca-certificates
     contents:
-      - src: "build/certs/*.crt"
+      - src: "${CERTS_DIR}/*.crt"
         dst: "/usr/local/share/ca-certificates/"
         file_info:
           mode: 0644
   apk:
+    signature:
+      key_file: "${APK_KEY_FILE}"
+    depends:
+      - ca-certificates
     contents:
-      - src: "build/certs/*.crt"
+      - src: "${CERTS_DIR}/*.crt"
         dst: "/usr/local/share/ca-certificates/"
         file_info:
           mode: 0644
   rpm:
+    signature:
+      key_file: "${GPG_KEY_FILE}"
+    depends:
+      - ca-certificates
     contents:
-      - src: "build/certs/*.crt"
+      # RHEL, Fedora, CentOS, Rocky, Alma
+      - src: "${CERTS_DIR}/*.crt"
         dst: "/etc/pki/ca-trust/source/anchors/"
         file_info:
           mode: 0644
+      # SLES, openSUSE
+      - src: "${CERTS_DIR}/*.crt"
+        dst: "/etc/pki/trust/anchors/"
+        file_info:
+          mode: 0644
   archlinux:
+    depends:
+      - ca-certificates-utils
     contents:
-      - src: "build/certs/*.crt"
+      - src: "${CERTS_DIR}/*.crt"
         dst: "/etc/ca-certificates/trust-source/anchors/"
+        file_info:
+          mode: 0644
+  ipk:
+    depends:
+      - ca-certificates
+    contents:
+      - src: "${CERTS_DIR}/*.crt"
+        dst: "/etc/ssl/certs/"
         file_info:
           mode: 0644

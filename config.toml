@@ -1,0 +1,22 @@
+[certs]
+destination = "build/certs"
+
+[certs.bundles."dod"]
+name = "DoD PKI"
+description = "DoD Public Key Infrastructure (PKI) CA certificate bundle"
+url = "https://crl.gds.disa.mil/pke/config/certificates_pkcs7_dod.zip"
+
+[certs.bundles."eca"]
+name = "DoD ECA"
+description = "DoD External Certificate Authority (ECA) CA certificate bundle"
+url = "https://crl.gds.disa.mil/pke/config/certificates_pkcs7_eca.zip"
+
+[certs.bundles."wcf"]
+name = "DoD WCF"
+description = "DoD Web Content Filtering (WCF) CA certificate bundle"
+url = "https://crl.gds.disa.mil/pke/config/certificates_pkcs7_wcf.zip"
+
+[certs.bundles."jitc"]
+name = "DoD JITC"
+description = "DoD Joint Interoperability Test Command (JITC) CA certificate bundle"
+url = "https://crl.gds.disa.mil/pke/config/certificates_pkcs7_jitc.zip"
