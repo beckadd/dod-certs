@@ -208,13 +208,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install repository indexing tools
+      - name: Install repo indexing tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y dpkg-dev apt-utils createrepo-c zstd gnupg
+          sudo apt-get install -y dpkg-dev apt-utils createrepo-c gnupg
 
       - name: Download newly built packages
         uses: actions/download-artifact@v4
@@ -226,61 +223,74 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 - <<'PY'
-          import json, pathlib, subprocess
+          mkdir -p repo_pool/history
+          gh release list --limit 50 --json tagName --jq '.[].tagName' | \
+            awk -F'-v' 'count[$1]++ < 3' | \
+            while read -r tag; do
+              gh release download "$tag" --dir "repo_pool/history/$tag" \
+                --pattern '*.deb' --pattern '*.rpm' || true
+            done
 
-          keep_per_family = 3
-          history_dir = pathlib.Path("repo_pool/history")
-          history_dir.mkdir(parents=True, exist_ok=True)
-          existing_names = {p.name for p in pathlib.Path("repo_pool/current").rglob("*") if p.is_file()}
-
-          raw = subprocess.check_output(
-              ["gh", "release", "list", "--limit", "50", "--json", "tagName"],
-              text=True,
-          )
-          releases = json.loads(raw)
-          counts: dict[str, int] = {}
-          for rel in releases:
-              tag = rel["tagName"]
-              family = tag.split("-v", 1)[0]
-              if counts.get(family, 0) >= keep_per_family:
-                  continue
-              counts[family] = counts.get(family, 0) + 1
-              target = history_dir / tag
-              target.mkdir(parents=True, exist_ok=True)
-              subprocess.run(
-                  [
-                      "gh", "release", "download", tag,
-                      "--dir", str(target),
-                      "--pattern", "*.deb",
-                      "--pattern", "*.rpm",
-                      "--pattern", "*.apk",
-                      "--pattern", "*.pkg.tar.zst",
-                      "--pattern", "*.ipk",
-                  ],
-                  check=False,
-              )
-              # Drop duplicates that are already in repo_pool/current
-              for p in list(target.iterdir()):
-                  if p.name in existing_names:
-                      p.unlink()
-          PY
-
-      - name: Import GPG key for repo signing (if configured)
-        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+      - name: Build signed APT and RPM repos
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-        run: |
-          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
-
-      - name: Build static signed package repository
-        env:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
-          python3 scripts/build_repo.py \
-            --packages-dir repo_pool \
-            --site-dir site \
-            --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          mkdir -p site/deb site/rpm
+          find repo_pool/current repo_pool/history -name '*.deb' -exec cp -n {} site/deb/ \;
+          find repo_pool/current repo_pool/history -name '*.rpm' -exec cp -n {} site/rpm/ \;
+
+          # APT repo (Debian / Ubuntu)
+          (
+            cd site/deb
+            dpkg-scanpackages --multiversion . > Packages
+            gzip -kf Packages
+            apt-ftparchive \
+              -o APT::FTPArchive::Release::Origin=dod-certs \
+              -o APT::FTPArchive::Release::Suite=stable \
+              -o APT::FTPArchive::Release::Codename=stable \
+              -o APT::FTPArchive::Release::Architectures=all \
+              release . > Release
+          )
+
+          # RPM repo (RHEL / Fedora / SLES / openSUSE)
+          createrepo_c --no-database site/rpm
+
+          # Sign repo metadata and export public key if GPG key is configured
+          if [ -n "$GPG_PRIVATE_KEY" ]; then
+            printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+            gpg --armor --export > site/gpg.asc
+            GPG_SIGN=(gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE")
+            "${GPG_SIGN[@]}" --armor --detach-sign -o site/deb/Release.gpg site/deb/Release
+            "${GPG_SIGN[@]}" --clearsign -o site/deb/InRelease site/deb/Release
+            "${GPG_SIGN[@]}" --armor --detach-sign -o site/rpm/repodata/repomd.xml.asc site/rpm/repodata/repomd.xml
+          fi
+
+          cat > site/index.html <<EOF
+          <!doctype html><meta charset="utf-8"><title>DoD CA Certs Repo</title>
+          <h1>DoD CA Certificates Repository</h1>
+          <p>GPG Key: <a href="gpg.asc">${BASE_URL}/gpg.asc</a></p>
+          <h2>Debian / Ubuntu (APT)</h2>
+          <pre>curl -fsSL ${BASE_URL}/gpg.asc | sudo gpg --dearmor -o /usr/share/keyrings/dod-certs.gpg
+          echo "deb [signed-by=/usr/share/keyrings/dod-certs.gpg] ${BASE_URL}/deb ./" | sudo tee /etc/apt/sources.list.d/dod-certs.list
+          sudo apt-get update &amp;&amp; sudo apt-get install dod-certs-dod</pre>
+          <h2>RHEL / Fedora (DNF)</h2>
+          <pre>sudo tee /etc/yum.repos.d/dod-certs.repo &lt;&lt;'REPO'
+          [dod-certs]
+          name=DoD CA Certificates
+          baseurl=${BASE_URL}/rpm/
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=${BASE_URL}/gpg.asc
+          REPO
+          sudo dnf install dod-certs-dod</pre>
+          <h2>SLES / openSUSE (Zypper)</h2>
+          <pre>sudo rpm --import ${BASE_URL}/gpg.asc
+          sudo zypper addrepo --refresh --gpgcheck ${BASE_URL}/rpm/ dod-certs
+          sudo zypper install dod-certs-dod</pre>
+          EOF
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
