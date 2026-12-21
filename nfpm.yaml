@@ -13,10 +13,20 @@ scripts:
   postinstall: "scripts/hooks/postinstall.sh"
   postremove: "scripts/hooks/postremove.sh"
 
+deb:
+  signature:
+    key_file: "${GPG_KEY_FILE}"
+
+rpm:
+  signature:
+    key_file: "${GPG_KEY_FILE}"
+
+apk:
+  signature:
+    key_file: "${APK_KEY_FILE}"
+
 overrides:
   deb:
-    signature:
-      key_file: "${GPG_KEY_FILE}"
     depends:
       - ca-certificates
     contents:
@@ -25,8 +35,6 @@ overrides:
         file_info:
           mode: 0644
   apk:
-    signature:
-      key_file: "${APK_KEY_FILE}"
     depends:
       - ca-certificates
     contents:
@@ -35,8 +43,6 @@ overrides:
         file_info:
           mode: 0644
   rpm:
-    signature:
-      key_file: "${GPG_KEY_FILE}"
     depends:
       - ca-certificates
     contents:
