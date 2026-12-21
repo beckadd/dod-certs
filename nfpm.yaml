@@ -30,7 +30,7 @@ overrides:
     depends:
       - ca-certificates
     contents:
-      - src: "${CERTS_DIR}/*.crt"
+      - src: "build/stage/*.crt"
         dst: "/usr/local/share/ca-certificates/"
         file_info:
           mode: 0644
@@ -38,7 +38,7 @@ overrides:
     depends:
       - ca-certificates
     contents:
-      - src: "${CERTS_DIR}/*.crt"
+      - src: "build/stage/*.crt"
         dst: "/usr/local/share/ca-certificates/"
         file_info:
           mode: 0644
@@ -47,12 +47,12 @@ overrides:
       - ca-certificates
     contents:
       # RHEL, Fedora, CentOS, Rocky, Alma
-      - src: "${CERTS_DIR}/*.crt"
+      - src: "build/stage/*.crt"
         dst: "/etc/pki/ca-trust/source/anchors/"
         file_info:
           mode: 0644
       # SLES, openSUSE
-      - src: "${CERTS_DIR}/*.crt"
+      - src: "build/stage/*.crt"
         dst: "/etc/pki/trust/anchors/"
         file_info:
           mode: 0644
@@ -60,7 +60,7 @@ overrides:
     depends:
       - ca-certificates-utils
     contents:
-      - src: "${CERTS_DIR}/*.crt"
+      - src: "build/stage/*.crt"
         dst: "/etc/ca-certificates/trust-source/anchors/"
         file_info:
           mode: 0644
@@ -68,7 +68,7 @@ overrides:
     depends:
       - ca-certificates
     contents:
-      - src: "${CERTS_DIR}/*.crt"
+      - src: "build/stage/*.crt"
         dst: "/etc/ssl/certs/"
         file_info:
           mode: 0644

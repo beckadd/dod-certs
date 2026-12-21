@@ -77,12 +77,16 @@ jobs:
                   shutil.rmtree(pkg_dir)
               pkg_dir.mkdir(parents=True)
 
+              stage = pathlib.Path("build/stage")
+              if stage.is_symlink() or stage.exists():
+                  stage.unlink() if stage.is_symlink() else shutil.rmtree(stage)
+              stage.symlink_to(pathlib.Path(entry["certs_dir"]).resolve())
+
               env = {
                   **os.environ,
                   "PKG_NAME": entry["package"],
                   "VERSION": entry["version"],
                   "DESCRIPTION": entry["description"],
-                  "CERTS_DIR": entry["certs_dir"],
               }
               for fmt in formats:
                   subprocess.run(
