@@ -251,9 +251,9 @@ jobs:
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-          BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           mkdir -p site/deb site/rpm
+          touch site/.nojekyll
           find repo_pool/current repo_pool/history -name '*.deb' -exec cp -n {} site/deb/ \;
           find repo_pool/current repo_pool/history -name '*.rpm' -exec cp -n {} site/rpm/ \;
 
@@ -282,31 +282,6 @@ jobs:
             "${GPG_SIGN[@]}" --clearsign -o site/deb/InRelease site/deb/Release
             "${GPG_SIGN[@]}" --armor --detach-sign -o site/rpm/repodata/repomd.xml.asc site/rpm/repodata/repomd.xml
           fi
-
-          cat > site/index.html <<EOF
-          <!doctype html><meta charset="utf-8"><title>DoD CA Certs Repo</title>
-          <h1>DoD CA Certificates Repository</h1>
-          <p>GPG Key: <a href="gpg.asc">${BASE_URL}/gpg.asc</a></p>
-          <h2>Debian / Ubuntu (APT)</h2>
-          <pre>curl -fsSL ${BASE_URL}/gpg.asc | sudo gpg --dearmor -o /usr/share/keyrings/dod-certs.gpg
-          echo "deb [signed-by=/usr/share/keyrings/dod-certs.gpg] ${BASE_URL}/deb ./" | sudo tee /etc/apt/sources.list.d/dod-certs.list
-          sudo apt-get update &amp;&amp; sudo apt-get install dod-certs-dod</pre>
-          <h2>RHEL / Fedora (DNF)</h2>
-          <pre>sudo tee /etc/yum.repos.d/dod-certs.repo &lt;&lt;'REPO'
-          [dod-certs]
-          name=DoD CA Certificates
-          baseurl=${BASE_URL}/rpm/
-          enabled=1
-          gpgcheck=1
-          repo_gpgcheck=1
-          gpgkey=${BASE_URL}/gpg.asc
-          REPO
-          sudo dnf install dod-certs-dod</pre>
-          <h2>SLES / openSUSE (Zypper)</h2>
-          <pre>sudo rpm --import ${BASE_URL}/gpg.asc
-          sudo zypper addrepo --refresh --gpgcheck ${BASE_URL}/rpm/ dod-certs
-          sudo zypper install dod-certs-dod</pre>
-          EOF
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
