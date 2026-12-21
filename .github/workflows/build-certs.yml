@@ -60,7 +60,9 @@ jobs:
 
       - name: Build Linux packages with nFPM
         env:
-          NFPM_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          NFPM_DEFAULT_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          NFPM_DEB_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          NFPM_RPM_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os, pathlib, shutil, subprocess
