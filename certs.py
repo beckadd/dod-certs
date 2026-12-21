@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import re
+import ssl
 import tomllib
 from pathlib import Path
 from typing import TypedDict, cast
@@ -186,7 +187,12 @@ async def main() -> None:
     settings = read_settings()
     destination = Path(settings["certs"]["destination"])
 
-    async with aiohttp.ClientSession() as session:
+    ssl_context = ssl.create_default_context()
+    roots_file = Path("dod-roots.pem")
+    if roots_file.exists():
+        ssl_context.load_verify_locations(cafile=str(roots_file))
+
+    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=ssl_context)) as session:
         manifest = await asyncio.gather(
             *(
                 process_bundle(session, family_name, bundle, destination)
