@@ -161,18 +161,16 @@ jobs:
           [ -n "$GPG_PRIVATE_KEY" ] || exit 0
           umask 077
           printf '%s' "$GPG_PASSPHRASE" > /tmp/gpg_passphrase
+          mkdir -p ~/.gnupg
+          printf 'batch\npinentry-mode loopback\npassphrase-file /tmp/gpg_passphrase\n' >> ~/.gnupg/gpg.conf
           FPR="$(gpg --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')"
-          rpmsign \
-            --define "_gpg_name $FPR" \
-            --define "__gpg_sign_cmd %{__gpg} --batch --no-verbose --no-armor --pinentry-mode loopback --passphrase-file /tmp/gpg_passphrase --no-secmem-warning -u %{_gpg_name} -sbo %{__signature_filename} %{__plaintext_filename}" \
-            --addsign dist/*/*.rpm
+          rpmsign --define "_gpg_name $FPR" --addsign dist/*/*.rpm
           for pkg_dir in dist/*/; do
             [ -d "$pkg_dir" ] || continue
             (
               cd "$pkg_dir"
               sha256sum *.deb *.rpm *.apk *.pkg.tar.zst *.ipk > SHA256SUMS
-              gpg --batch --yes --pinentry-mode loopback --passphrase-file /tmp/gpg_passphrase \
-                --armor --detach-sign SHA256SUMS
+              gpg --yes --armor --detach-sign SHA256SUMS
             )
           done
           rm -f /tmp/gpg_passphrase
