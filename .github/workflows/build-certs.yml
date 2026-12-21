@@ -47,14 +47,16 @@ jobs:
         run: uv run certs.py
 
       - name: Prepare signing key (if configured)
-        if: ${{ github.event_name != 'pull_request' && secrets.GPG_PRIVATE_KEY != '' }}
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
-          umask 077
-          printf '%s' "$GPG_PRIVATE_KEY" > /tmp/gpg_private.asc
-          gpg --batch --import /tmp/gpg_private.asc
-          echo "GPG_KEY_FILE=/tmp/gpg_private.asc" >> "$GITHUB_ENV"
+          if [ -n "$GPG_PRIVATE_KEY" ]; then
+            umask 077
+            printf '%s' "$GPG_PRIVATE_KEY" > /tmp/gpg_private.asc
+            gpg --batch --import /tmp/gpg_private.asc
+            echo "GPG_KEY_FILE=/tmp/gpg_private.asc" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Linux packages with nFPM
         env:
@@ -149,10 +151,12 @@ jobs:
           PY
 
       - name: Sign checksums (if GPG key configured)
-        if: ${{ github.event_name != 'pull_request' && secrets.GPG_PRIVATE_KEY != '' }}
+        if: ${{ github.event_name != 'pull_request' }}
         env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
+          [ -n "$GPG_PRIVATE_KEY" ] || exit 0
           for sums in dist/*/SHA256SUMS; do
             [ -f "$sums" ] || continue
             gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
